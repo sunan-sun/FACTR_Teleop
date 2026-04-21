@@ -1,0 +1,15 @@
+name: factr_teleop
+channels:
+  - conda-forge
+  - defaults
+dependencies:
+  - python>=3.8
+  - pinocchio
+  - pip
+  - pip:
+    - numpy
+    - pyyaml
+    - h5py
+    - opencv-python
+    - dynamixel-sdk
+    - pyrealsense2

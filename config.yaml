@@ -1,0 +1,78 @@
+# FACTR Teleop Configuration
+# Modify these values for your specific hardware setup
+
+name: right
+
+franka:
+  # Offsets between leader arm and Franka (leader_pos + offset = franka_target)
+  leader_to_franka_offset: [0.0, 0.0, 0.0, -0.40, 0.0, -0.2, 0.5]
+  # Impedance control gains (lower = softer/more compliant)
+  joint_stiffness: [60, 60, 60, 60, 30, 10, 10]
+  joint_damping: [15, 15, 15, 15, 8, 5, 3]
+
+gripper:
+  # Enable Franka gripper control
+  enable: true
+  # Perform homing (calibration) on startup
+  homing_on_start: false
+  # Gripper width range in meters
+  max_width: 0.08   # 8cm - fully open
+  min_width: 0.0    # 0cm - fully closed
+  # Gripper movement speed in m/s
+  speed: 0.1
+
+dynamixel:
+  # USB port name (find via: ls /dev/serial/by-id/)
+  dynamixel_port: "usb-FTDI_USB__-__Serial_Converter_FTAAMP4B-if00-port0"
+  # Servo types for each joint
+  servo_types: [
+    "XC330_T288_T", "XM430_W210_T", "XC330_T288_T", "XM430_W210_T", 
+    "XC330_T288_T", "XC330_T288_T", "XC330_T288_T", "XC330_T288_T",
+  ]
+  # Joint direction signs to match follower arm convention
+  joint_signs: [1, 1, 1, -1, 1, -1, 1, -1]
+  
+arm_teleop:
+  # URDF file for dynamics model (relative to script directory)
+  leader_urdf: "factr_teleop_franka.urdf"
+  num_arm_joints: 7
+  # Joint limits (in radians)
+  arm_joint_limits_max: [2.8973, 1.7628, 2.8973, -0.8698, 2.8973, 3.7525, 2.8973]
+  arm_joint_limits_min: [-2.8973, -1.7628, -2.8973, -3.0718, -2.8973, -0.0175, -2.8973]
+  arm_joint_limits_safety_margin: 0.1
+  initialization:
+    # Expected arm position when launching (for calibration)
+    calibration_joint_pos: [0.0, -0.7854, 0.0, -2.356, 0.0, 1.57, 0.0]
+    # Position to match before starting teleoperation
+    initial_match_joint_pos: [0.0, -0.7854, 0.0, -2.356, 0.0, 1.57, 0.0]
+  
+gripper_teleop:
+  # Maximum range of gripper trigger (in radians)
+  actuation_range: 0.8
+
+controller:
+  # Control loop frequency (Hz) - requires low USB latency
+  frequency: 500
+  
+  gravity_comp:
+    enable: true
+    gain: 0.75
+    
+  null_space_regulation:
+    null_space_joint_target: [0.0, -0.7854, 0.0, -2.356, 0.0, 1.57, 0.0, 0.0]
+    kp: 0.05
+    kd: 0.005
+    
+  static_friction_comp:
+    enable_speed: 0.3
+    gain: 0.15
+    
+  joint_limit_barrier:
+    kp: 0.8
+    kd: 0.03
+    
+  torque_feedback:
+    enable: true
+    gain: 0.02
+    motor_scalar: 1.0
+    damping: 0.0007

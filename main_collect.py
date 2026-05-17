@@ -587,6 +587,11 @@ def run_collection_with_franka(teleop, config, server_ip: str, collector: DataCo
                     collector.start_recording()
                 elif key == 's':
                     collector.stop_recording()
+                elif key == 'd':
+                    if hasattr(collector, 'discard_recording'):
+                        collector.discard_recording()
+                    else:
+                        print("\n[discard] not supported for this output format")
                 elif key == 'q':
                     print(f"\n[{teleop.name}] Quitting...")
                     break
@@ -716,6 +721,11 @@ def run_collection_standalone(teleop, collector: DataCollector):
                     collector.start_recording()
                 elif key == 's':
                     collector.stop_recording()
+                elif key == 'd':
+                    if hasattr(collector, 'discard_recording'):
+                        collector.discard_recording()
+                    else:
+                        print("\n[discard] not supported for this output format")
                 elif key == 'q':
                     print(f"\n[{teleop.name}] Quitting...")
                     break
@@ -779,6 +789,18 @@ def main():
                         help="Serial number of external RealSense camera")
     parser.add_argument("--record-depth", action="store_true",
                         help="Also record depth images from cameras (saved to HDF5)")
+    parser.add_argument("--format", choices=["hdf5", "lerobot"], default="hdf5",
+                        help="Output format. 'hdf5' (default) = legacy HDF5+MP4. "
+                             "'lerobot' = LeRobotDataset (proprio-only for now).")
+    parser.add_argument("--lerobot-repo-id", type=str, default="local/franka_factr_teleop",
+                        help="HuggingFace-style repo_id for the LeRobotDataset (local only).")
+    parser.add_argument("--record-fps", type=int, default=30,
+                        help="Target record rate (Hz) for LeRobot format. "
+                             "Control loop runs at controller.frequency in config.yaml.")
+    parser.add_argument("--external-camera", type=str, default="",
+                        help="External/third-person RealSense camera for the LeRobot path: "
+                             "a serial number, or 'auto' to pick the connected RealSense "
+                             "that is not the wrist camera. Empty = disabled.")
     args = parser.parse_args()
     
     # Load config
@@ -788,16 +810,34 @@ def main():
     # Initialize teleop controller
     teleop = FACTRTeleop(args.config)
     
-    # Initialize data collector
-    collector = DataCollector(
-        save_dir=args.save_dir,
-        camera_width=args.camera_width,
-        camera_height=args.camera_height,
-        camera_fps=args.camera_fps,
-        wrist_camera_serial=args.wrist_camera_serial,
-        external_camera_serial=args.external_camera_serial,
-        record_depth=args.record_depth
-    )
+    # Initialize collector
+    if args.format == "lerobot":
+        from lerobot_writer import LeRobotCollector
+        control_fps = config["controller"]["frequency"]
+        collector = LeRobotCollector(
+            save_dir=args.save_dir,
+            repo_id=args.lerobot_repo_id,
+            record_fps=args.record_fps,
+            control_fps=control_fps,
+            gripper_max_width=config.get("gripper", {}).get("max_width", 0.08),
+            gripper_actuation_range=config["gripper_teleop"]["actuation_range"],
+            camera_width=args.camera_width,
+            camera_height=args.camera_height,
+            camera_fps=args.camera_fps,
+            wrist_camera_serial=args.wrist_camera_serial,
+            external_camera=args.external_camera,
+            external_camera_serial=args.external_camera_serial,
+        )
+    else:
+        collector = DataCollector(
+            save_dir=args.save_dir,
+            camera_width=args.camera_width,
+            camera_height=args.camera_height,
+            camera_fps=args.camera_fps,
+            wrist_camera_serial=args.wrist_camera_serial,
+            external_camera_serial=args.external_camera_serial,
+            record_depth=args.record_depth
+        )
     
     if args.no_zmq:
         # Standalone mode

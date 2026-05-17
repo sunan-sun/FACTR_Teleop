@@ -14,7 +14,9 @@ gripper:
   # Enable Franka gripper control
   enable: true
   # Perform homing (calibration) on startup
-  homing_on_start: false
+  # Required after gripper power-up, otherwise move/grasp commands fail with
+  # "Operation cannot be accomplished in current state".
+  homing_on_start: true
   # Gripper width range in meters
   max_width: 0.08   # 8cm - fully open
   min_width: 0.0    # 0cm - fully closed
@@ -23,7 +25,7 @@ gripper:
 
 dynamixel:
   # USB port name (find via: ls /dev/serial/by-id/)
-  dynamixel_port: "usb-FTDI_USB__-__Serial_Converter_FTAAMP4B-if00-port0"
+  dynamixel_port: "usb-FTDI_USB__-__Serial_Converter_FTAAMLV4-if00-port0"
   # Servo types for each joint
   servo_types: [
     "XC330_T288_T", "XM430_W210_T", "XC330_T288_T", "XM430_W210_T", 

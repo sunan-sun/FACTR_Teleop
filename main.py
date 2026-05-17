@@ -30,7 +30,7 @@ except ImportError:
     print("[Warning] franka_server not installed. Install with: pip install franka_server")
 
 
-def run_with_franka(teleop, config, server_ip: str):
+def run_with_franka(teleop, config, server_ip: str, blocking_send: bool = False):
     """Run teleop with ZMQ communication to FrankaServer."""
     if not HAS_FRANKA_SERVER:
         print("[ERROR] franka_server package not installed!")
@@ -54,17 +54,47 @@ def run_with_franka(teleop, config, server_ip: str):
     
     # Set control mode to joint impedance (compliant, won't fight hard at limits)
     print(f"[{teleop.name}] Setting control mode to JOINT_IMPEDANCE...")
-    client.set_control_mode(ControlMode.JOINT_IMPEDANCE)
+    if not client.set_control_mode(ControlMode.JOINT_IMPEDANCE):
+        print(f"[{teleop.name}] ERROR: Franka REJECTED the JOINT_IMPEDANCE mode switch!")
+        print(f"[{teleop.name}] The robot will only float in gravity-comp and never follow the leader.")
+        print(f"[{teleop.name}] Check the Franka for errors (Desk pendant), unlock joints, and ensure FCI is enabled.")
+        client.stop()
+        return
     
     # Set lower impedance gains to avoid torque limit violations
     franka_config = config.get("franka", {})
     joint_stiffness = franka_config.get("joint_stiffness", [80, 80, 80, 80, 40, 20, 10])
     joint_damping = franka_config.get("joint_damping", [15, 15, 15, 15, 8, 5, 3])
     print(f"[{teleop.name}] Setting impedance gains: stiffness={joint_stiffness}")
-    client.set_gains(
-        joint_stiffness=joint_stiffness,
-        joint_damping=joint_damping,
-    )
+    if not client.set_gains(joint_stiffness=joint_stiffness, joint_damping=joint_damping):
+        print(f"[{teleop.name}] WARNING: set_gains was rejected; server defaults will be used.")
+
+    # Diagnostic: verify a command actually round-trips to the server (REQ/REP path).
+    # The teleop loop uses the PUB stream, which is fire-and-forget and cannot be ACKed;
+    # if this blocking command fails, the server is not accepting joint commands at all.
+    if not client.send_joint_position(franka_q, blocking=True):
+        print(f"[{teleop.name}] ERROR: server rejected a blocking joint-position command!")
+        client.stop()
+        return
+
+    # Diagnostic: report what mode the server and the robot are actually in.
+    # A backdrivable arm means the server fell back to gravity-comp because either
+    # control_mode != JOINT_IMPEDANCE, or libfranka refuses control (robot_mode).
+    time.sleep(0.2)
+    diag_state = client.latest_state
+    robot_mode_names = {0: "Other", 1: "Idle", 2: "Move", 3: "Guiding",
+                        4: "Reflex", 5: "UserStopped", 6: "AutomaticErrorRecovery"}
+    cm = getattr(diag_state, "control_mode", None)
+    rm = getattr(diag_state, "robot_mode", None)
+    print(f"[{teleop.name}] Server control_mode={cm} (expect 6 = JOINT_IMPEDANCE), "
+          f"robot_mode={rm} ({robot_mode_names.get(rm, '?')})")
+    if cm != int(ControlMode.JOINT_IMPEDANCE):
+        print(f"[{teleop.name}] >>> control_mode did NOT stick — the server will only gravity-comp.")
+    if rm in (3, 4, 5):
+        print(f"[{teleop.name}] >>> Robot is in '{robot_mode_names.get(rm)}' — libfranka will NOT "
+              f"accept control, so the arm stays backdrivable.")
+        print(f"[{teleop.name}] >>> Release the user-stop button / enabling device, clear any "
+              f"errors in Franka Desk, then restart.")
     
     # Offsets between leader arm and Franka (leader_pos + offset = franka_target)
     leader_to_franka_offset = np.array(franka_config.get("leader_to_franka_offset", [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]))
@@ -150,7 +180,7 @@ def run_with_franka(teleop, config, server_ip: str):
             
             # Apply offset and send joint position command to Franka
             franka_target = arm_pos + leader_to_franka_offset
-            client.send_joint_position(franka_target, blocking=False)
+            client.send_joint_position(franka_target, blocking=blocking_send)
             
             # Update gripper state (non-blocking, handled by GripperController thread)
             if gripper_controller is not None:
@@ -203,6 +233,8 @@ def main():
     parser.add_argument("--config", type=str, default="config.yaml", help="Path to config file")
     parser.add_argument("--server-ip", type=str, default="localhost", help="FrankaServer IP address")
     parser.add_argument("--no-zmq", action="store_true", help="Run without ZMQ communication (standalone mode)")
+    parser.add_argument("--blocking-send", action="store_true",
+                        help="Diagnostic: send Franka targets over the REQ/REP socket instead of the PUB stream")
     args = parser.parse_args()
     
     # Load config
@@ -216,7 +248,7 @@ def main():
         teleop.run()
     else:
         # Connect to FrankaServer
-        run_with_franka(teleop, config, args.server_ip)
+        run_with_franka(teleop, config, args.server_ip, blocking_send=args.blocking_send)
 
 
 if __name__ == "__main__":

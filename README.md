@@ -1,5 +1,11 @@
 # FACTR Teleop - Minimal Local Version
 
+```python main_collect.py --config config.yaml --server-ip 10.42.0.1 --format lerobot --save-dir ./data_lerobot --lerobot-repo-id local/franka_factr_teleop --record-fps 30 --wrist-camera-serial 146322071961```
+
+```
+python main_collect.py --config config.yaml --server-ip 10.42.0.1 --format lerobot --save-dir ./data_lerobot_2cam --lerobot-repo-id local/franka_factr_teleop --record-fps 30 --wrist-camera-serial 146322071961 --external-camera auto
+```
+
 A simplified standalone implementation of the FACTR low-cost force-feedback teleoperation system.
 
 Based on [FACTR: Force-Attending Curriculum Training for Contact-Rich Policy Learning](https://arxiv.org/abs/2502.17432)

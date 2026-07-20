@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import shutil
 import threading
+import time
 from pathlib import Path
 from typing import Optional
 
@@ -30,12 +31,10 @@ from lerobot.datasets.lerobot_dataset import LeRobotDataset
 
 ARM_DOF = 7
 
-STATE_NAMES = (
-    [f"q_{i}" for i in range(ARM_DOF)]
-    + [f"dq_{i}" for i in range(ARM_DOF)]
-    + ["gripper_width"]
-)
-ACTION_NAMES = [f"q_cmd_{i}" for i in range(ARM_DOF)] + ["gripper_cmd"]
+# 8-d state matching MolmoAct2 training format: [q(7), gripper_norm]
+# gripper_norm = actual_width / max_width  (1.0=open, 0.0=closed)
+STATE_NAMES = [f"q_{i}" for i in range(ARM_DOF)] + ["gripper_norm"]
+ACTION_NAMES = [f"q_cmd_{i}" for i in range(ARM_DOF)] + ["gripper_norm"]
 
 WRIST_IMAGE_KEY = "observation.images.wrist"
 EXTERNAL_IMAGE_KEY = "observation.images.external"
@@ -229,15 +228,31 @@ class LeRobotCollector:
         # calls mkdir(exist_ok=False) and fails if the directory exists.
         info_path = self.save_dir / "meta" / "info.json"
         tasks_path = self.save_dir / "meta" / "tasks.parquet"
-        if info_path.exists() and not tasks_path.exists():
-            # A prior run created the dataset but saved no episodes, leaving an
-            # incomplete stub (info.json but no tasks.parquet) that resume()
-            # cannot load. It holds no recorded data — remove it and start fresh.
-            print(f"[LeRobotCollector] {self.save_dir} is an incomplete dataset "
-                  f"stub (no episodes were saved); removing it and recreating.")
-            shutil.rmtree(self.save_dir)
+        episodes_dir = self.save_dir / "meta" / "episodes"
+        # A resumable dataset needs the episode index (meta/episodes/*.parquet),
+        # not just info.json + tasks.parquet. Without it, resume() fails locally
+        # and falls back to the HF Hub, producing a confusing 404.
+        has_episode_index = episodes_dir.is_dir() and any(episodes_dir.rglob("*.parquet"))
+        resumable = info_path.exists() and tasks_path.exists() and has_episode_index
 
-        if info_path.exists() and tasks_path.exists():
+        if info_path.exists() and not resumable:
+            # Not resumable (no loadable episode index). Two cases:
+            data_dir = self.save_dir / "data"
+            has_data = data_dir.is_dir() and any(data_dir.rglob("*.parquet"))
+            if has_data:
+                # Real frame data but a missing index — preserve it for recovery.
+                backup = self.save_dir.with_name(f"{self.save_dir.name}.broken-{int(time.time())}")
+                print(f"[LeRobotCollector] {self.save_dir} has data but no episode index; "
+                      f"moving it to {backup} and creating fresh.")
+                shutil.move(str(self.save_dir), str(backup))
+            else:
+                # Empty stub from an aborted run (started but no episode saved).
+                # Nothing to keep — delete silently rather than littering .broken dirs.
+                print(f"[LeRobotCollector] Removing empty dataset stub at {self.save_dir} "
+                      f"(no episodes were saved).")
+                shutil.rmtree(self.save_dir)
+
+        if resumable:
             # lerobot 0.5.2: the plain LeRobotDataset(...) constructor opens
             # read-only. resume() loads the existing dataset *with* a writer.
             self.dataset = LeRobotDataset.resume(repo_id=repo_id, root=self.save_dir)
@@ -380,22 +395,23 @@ class LeRobotCollector:
             return
 
         if self._step_in_episode % self.decimation == 0:
-            gripper_cmd_ratio = float(
-                np.clip(commanded_gripper / self.gripper_actuation_range, 0.0, 1.0)
+            gripper_norm = float(
+                np.clip(gripper_width / self.gripper_max_width, 0.0, 1.0)
             )
 
+            # 8-d state: [q(7), gripper_norm]  — matches MolmoAct2 training format
             state = np.concatenate(
                 [
-                    np.asarray(actual_joints, dtype=np.float32),
-                    np.asarray(actual_velocities, dtype=np.float32),
-                    np.array([gripper_width], dtype=np.float32),
+                    np.asarray(actual_joints[:ARM_DOF], dtype=np.float32),
+                    np.array([gripper_norm], dtype=np.float32),
                 ]
             ).astype(np.float32)
 
+            # 8-d action: [q_cmd(7), gripper_norm]
             action = np.concatenate(
                 [
-                    np.asarray(commanded_joints, dtype=np.float32),
-                    np.array([gripper_cmd_ratio], dtype=np.float32),
+                    np.asarray(commanded_joints[:ARM_DOF], dtype=np.float32),
+                    np.array([gripper_norm], dtype=np.float32),
                 ]
             ).astype(np.float32)
 

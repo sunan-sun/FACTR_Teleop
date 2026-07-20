@@ -565,21 +565,22 @@ def run_collection_with_franka(teleop, config, server_ip: str, collector: DataCo
     print(f"[{teleop.name}] Controls:")
     print(f"[{teleop.name}]   Press 'r' to START recording")
     print(f"[{teleop.name}]   Press 's' to STOP recording and save")
+    print(f"[{teleop.name}]   Press 'd' to DISCARD/forfeit the current episode")
     print(f"[{teleop.name}]   Press 'q' to QUIT")
     print(f"[{teleop.name}] =============================\n")
-    
+
     # Setup non-blocking keyboard input
     fd = sys.stdin.fileno()
     old_settings = termios.tcgetattr(fd)
     tty.setcbreak(fd)
-    
+
     print_counter = 0
     start_time_global = time.time()
-    
+
     try:
         while True:
             start_time = time.time()
-            
+
             # Check for keyboard input (non-blocking)
             if sys.stdin in select.select([sys.stdin], [], [], 0)[0]:
                 key = sys.stdin.read(1).lower()
@@ -699,6 +700,7 @@ def run_collection_standalone(teleop, collector: DataCollector):
     print(f"[{teleop.name}] Controls:")
     print(f"[{teleop.name}]   Press 'r' to START recording")
     print(f"[{teleop.name}]   Press 's' to STOP recording and save")
+    print(f"[{teleop.name}]   Press 'd' to DISCARD/forfeit the current episode")
     print(f"[{teleop.name}]   Press 'q' to QUIT")
     print(f"[{teleop.name}] ==========================================\n")
     
@@ -801,6 +803,10 @@ def main():
                         help="External/third-person RealSense camera for the LeRobot path: "
                              "a serial number, or 'auto' to pick the connected RealSense "
                              "that is not the wrist camera. Empty = disabled.")
+    parser.add_argument("--task", type=str,
+                        default="pick up the cube and place it into the red bowl",
+                        help="Language instruction stored with each LeRobot episode "
+                             "(the conditioning signal for VLA training).")
     args = parser.parse_args()
     
     # Load config
@@ -827,6 +833,7 @@ def main():
             wrist_camera_serial=args.wrist_camera_serial,
             external_camera=args.external_camera,
             external_camera_serial=args.external_camera_serial,
+            task=args.task,
         )
     else:
         collector = DataCollector(

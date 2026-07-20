@@ -33,8 +33,10 @@ class FACTRTeleop:
         
         self.name = self.config["name"]
         self.dt = 1 / self.config["controller"]["frequency"]
-        
+        print(f"[{self.name}] FACTRTeleop starting up...", flush=True)
+
         # Setup hardware
+        print(f"[{self.name}] Setting up Dynamixel...", flush=True)
         self._setup_dynamixel()
         self._setup_dynamics_model()
         
@@ -102,23 +104,27 @@ class FACTRTeleop:
 
     def _setup_dynamics_model(self):
         """Load URDF model for inverse dynamics calculations."""
+        import sys
         script_dir = os.path.dirname(os.path.abspath(__file__))
         urdf_path = os.path.join(script_dir, "urdf", self.config["arm_teleop"]["leader_urdf"])
-        urdf_dir = os.path.dirname(urdf_path)
+        print(f"[{self.name}] Loading URDF: {urdf_path}", flush=True)
         self.pin_model = pin.buildModelFromUrdf(urdf_path)
         self.pin_data = self.pin_model.createData()
+        print(f"[{self.name}] URDF loaded OK", flush=True)
 
     def _calibrate_offsets(self):
         """Calibrate Dynamixel servo offsets to match follower arm conventions."""
-        print(f"[{self.name}] Calibrating joint offsets...")
-        
+        print(f"[{self.name}] Calibrating joint offsets...", flush=True)
+
         # Warm up
+        print(f"[{self.name}] Warming up servos...", flush=True)
         for _ in range(10):
             self.driver.get_positions_and_velocities()
-        
+
         self.joint_offsets = []
         curr_joints, _ = self.driver.get_positions_and_velocities()
-        
+        print(f"[{self.name}] Raw servo positions: {np.round(curr_joints, 3)}", flush=True)
+
         for i in range(self.num_arm_joints):
             best_offset = 0
             best_error = float('inf')
@@ -129,12 +135,13 @@ class FACTRTeleop:
                     best_error = error
                     best_offset = offset
             self.joint_offsets.append(best_offset)
-        
+            print(f"[{self.name}]   J{i+1}: offset={best_offset:.3f}  error={best_error:.3f}", flush=True)
+
         # Gripper offset
         self.joint_offsets.append(curr_joints[-1])
         self.joint_offsets = np.array(self.joint_offsets)
-        
-        print(f"[{self.name}] Calibration complete")
+
+        print(f"[{self.name}] Calibration complete. Offsets: {np.round(self.joint_offsets, 3)}", flush=True)
 
     def _match_start_pos(self):
         """
@@ -144,18 +151,21 @@ class FACTRTeleop:
         curr_pos, _, _, _ = self.get_joint_states()
         target_pos = self.initial_match_joint_pos[:self.num_arm_joints]
         
+        THRESHOLD = 1.2  # raised from 0.6 — easier to match with a physical leader arm
         while True:
             curr_pos, _, _, _ = self.get_joint_states()
-            joint_error = np.linalg.norm(curr_pos - target_pos)
-            
-            if joint_error < 0.60:
-                break
-            
-            # Print per-joint errors to help user
             per_joint_error = curr_pos - target_pos
-            error_str = ", ".join([f"J{i+1}: {e:+.2f}" for i, e in enumerate(per_joint_error)])
-            print(f"[{self.name}] Move arm to initial position. Error: {joint_error:.3f} rad | {error_str}")
-            time.sleep(0.5)
+            joint_error = np.linalg.norm(per_joint_error)
+
+            if joint_error < THRESHOLD:
+                break
+
+            # Only show joints that are still far off (> 0.15 rad)
+            bad = [(i+1, e) for i, e in enumerate(per_joint_error) if abs(e) > 0.15]
+            bad_str = "  ".join([f"J{j}:{e:+.2f}" for j, e in bad])
+            print(f"\r[{self.name}] Total error: {joint_error:.2f} rad  |  Fix: {bad_str}   ",
+                  end="", flush=True)
+            time.sleep(0.3)
         
         print(f"[{self.name}] Initial joint position matched! Starting control loop...")
 
